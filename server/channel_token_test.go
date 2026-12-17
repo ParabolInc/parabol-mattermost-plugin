@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -56,42 +55,21 @@ func TestChannelTokenIsHMACOfChannelID(t *testing.T) {
 	}
 }
 
-func TestChannelTokenEndpoint(t *testing.T) {
+func TestPluginSecretIsSharedAcrossNodes(t *testing.T) {
 	api := newFakeAPI()
-	api.channelMembers["channel1:user1"] = true
-	p := newTestPlugin(api, "https://parabol.example.com", "")
-
-	res := serve(p, newUserRequest(http.MethodGet, "/channel-token/channel1", "user1", nil))
-	if res.Code != http.StatusOK {
-		t.Fatalf("member got %d: %s", res.Code, res.Body)
-	}
-	var body struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+	firstSecret, err := newTestPlugin(api, "https://parabol.example.com", "").pluginSecret()
+	if err != nil {
 		t.Fatal(err)
 	}
-	storedSecret, _ := api.KVGet(pluginSecretKey)
-	if len(storedSecret) != pluginSecretLength {
-		t.Fatalf("plugin secret has %d bytes", len(storedSecret))
+	if len(firstSecret) != pluginSecretLength {
+		t.Fatalf("plugin secret has %d bytes", len(firstSecret))
 	}
-	if body.Token != channelToken(storedSecret, "channel1") {
-		t.Error("token was not signed with the stored plugin secret")
+	secondSecret, err := newTestPlugin(api, "https://parabol.example.com", "").pluginSecret()
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	otherNode := newTestPlugin(api, "https://parabol.example.com", "")
-	res = serve(otherNode, newUserRequest(http.MethodGet, "/channel-token/channel1", "user1", nil))
-	if !bytes.Contains(res.Body.Bytes(), []byte(body.Token)) {
+	if !bytes.Equal(firstSecret, secondSecret) {
 		t.Error("another node generated a different plugin secret")
-	}
-
-	res = serve(p, newUserRequest(http.MethodGet, "/channel-token/channel1", "user2", nil))
-	if res.Code != http.StatusForbidden {
-		t.Errorf("non-member got %d", res.Code)
-	}
-	res = serve(p, newUserRequest(http.MethodGet, "/channel-token/channel1", "", nil))
-	if res.Code != http.StatusUnauthorized {
-		t.Errorf("anonymous request got %d", res.Code)
 	}
 }
 

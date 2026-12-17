@@ -21,6 +21,7 @@ type fakeParabol struct {
 	refreshes       atomic.Int32
 	refreshDelay    time.Duration
 	refreshError    string
+	echoGraphQL     bool
 	mu              sync.Mutex
 	codeChallenges  map[string]string
 	graphqlRequests []*http.Request
@@ -77,6 +78,10 @@ func newFakeParabol(t *testing.T) *fakeParabol {
 		parabol.graphqlBodies = append(parabol.graphqlBodies, string(body))
 		parabol.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if parabol.echoGraphQL {
+			_, _ = w.Write(body)
+			return
+		}
 		_, _ = w.Write([]byte(`{"data":{"viewer":{"id":"u1"}}}`))
 	})
 	parabol.Server = httptest.NewServer(mux)

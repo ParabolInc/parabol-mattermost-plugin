@@ -235,92 +235,6 @@ func (p *Plugin) login(c *Context, w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (p *Plugin) graphql(w http.ResponseWriter, r *http.Request) {
-	config := p.getConfiguration()
-	if config.authMode() == authModeOAuth {
-		p.authenticated(p.graphqlOAuth)(w, r)
-		return
-	}
-	url := config.ParabolURL + "/graphql"
-	privKey := []byte(config.ParabolToken)
-
-	client, err := NewSigningClient(privKey)
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"error": "Signing error"}`))
-		return
-	}
-	defer func() { _ = r.Body.Close() }()
-	req, err1 := http.NewRequest("POST", url, r.Body)
-	if err1 != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		msg := fmt.Sprintf(`{"error": "Request error", "originalError": "%v"}`, err1)
-		_, _ = w.Write([]byte(msg))
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
-	if errCopy := safeCopyHeader(r.Header, "x-application-authorization", req.Header); errCopy != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		msg := fmt.Sprintf(`{"error": "Header error", "originalError": "%v"}`, errCopy)
-		_, _ = w.Write([]byte(msg))
-		return
-	}
-
-	if errCopy := safeCopyHeader(r.Header, "authorization", req.Header); errCopy != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		msg := fmt.Sprintf(`{"error": "Header error", "originalError": "%v"}`, errCopy)
-		_, _ = w.Write([]byte(msg))
-		return
-	}
-
-	res, err2 := client.Do(req)
-	if err2 != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		msg := fmt.Sprintf(`{"error": "Request error", "originalError": "%v"}`, err2)
-		_, _ = w.Write([]byte(msg))
-		return
-	}
-	defer func() { _ = res.Body.Close() }()
-
-	w.WriteHeader(res.StatusCode)
-	_, _ = io.Copy(w, res.Body)
-}
-
-func (p *Plugin) graphqlOAuth(c *Context, w http.ResponseWriter, r *http.Request) {
-	defer func() { _ = r.Body.Close() }()
-	accessToken, err := p.accessToken(c.Ctx, c.UserID)
-	if errors.Is(err, errNotConnected) {
-		writeJSONError(w, http.StatusUnauthorized, "not_connected")
-		return
-	}
-	if err != nil {
-		p.API.LogError("Failed to get a Parabol access token", "err", err.Error())
-		writeJSONError(w, http.StatusBadGateway, "token_unavailable")
-		return
-	}
-	req, err := http.NewRequestWithContext(c.Ctx, http.MethodPost, p.getConfiguration().ParabolURL+"/graphql", r.Body)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "Request error")
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("x-application-authorization", "Bearer "+accessToken)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, "Request error")
-		return
-	}
-	defer func() { _ = res.Body.Close() }()
-	if contentType := res.Header.Get("Content-Type"); contentType != "" {
-		w.Header().Set("Content-Type", contentType)
-	}
-	w.WriteHeader(res.StatusCode)
-	_, _ = io.Copy(w, res.Body)
-}
-
 func (p *Plugin) getConfig(c *Context, w http.ResponseWriter, r *http.Request) {
 	config := p.getConfiguration()
 	authMode := config.authMode()
@@ -429,7 +343,7 @@ func (p *Plugin) initRouter() *mux.Router {
 	router.HandleFunc("/oauth/start", p.authenticated(p.oauthOnly(p.startOAuth))).Methods("GET")
 	router.HandleFunc("/oauth/callback", p.authenticated(p.oauthOnly(p.oauthCallback))).Methods("GET")
 	router.HandleFunc("/disconnect", p.authenticated(p.disconnect)).Methods("POST")
-	router.HandleFunc("/channel-token/{channelID}", p.authenticated(p.getChannelToken)).Methods("GET")
+	router.HandleFunc("/link-channel/{channelID}", p.authenticated(p.linkChannel)).Methods("POST")
 	router.HandleFunc("/components/{file}", p.components).Methods("GET")
 	router.HandleFunc("/parabol/{path...}", p.parabolRedirect).Methods("GET")
 

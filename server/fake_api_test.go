@@ -21,17 +21,17 @@ type kvEntry struct {
 
 type fakeAPI struct {
 	*plugintest.API
-	mu             sync.Mutex
-	kv             map[string]kvEntry
-	channelMembers map[string]bool
-	posts          []*model.Post
+	mu              sync.Mutex
+	kv              map[string]kvEntry
+	postPermissions map[string]bool
+	posts           []*model.Post
 }
 
 func newFakeAPI() *fakeAPI {
 	return &fakeAPI{
-		API:            &plugintest.API{},
-		kv:             map[string]kvEntry{},
-		channelMembers: map[string]bool{},
+		API:             &plugintest.API{},
+		kv:              map[string]kvEntry{},
+		postPermissions: map[string]bool{},
 	}
 }
 
@@ -112,13 +112,10 @@ func (f *fakeAPI) GetUser(userID string) (*model.User, *model.AppError) {
 	return &model.User{Id: userID}, nil
 }
 
-func (f *fakeAPI) GetChannelMember(channelID, userID string) (*model.ChannelMember, *model.AppError) {
+func (f *fakeAPI) HasPermissionToChannel(userID, channelID string, permission *model.Permission) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.channelMembers[channelID+":"+userID] {
-		return nil, model.NewAppError("GetChannelMember", "not_found", nil, "", http.StatusNotFound)
-	}
-	return &model.ChannelMember{ChannelId: channelID, UserId: userID}, nil
+	return permission == model.PermissionCreatePost && f.postPermissions[channelID+":"+userID]
 }
 
 func (f *fakeAPI) CreatePost(post *model.Post) (*model.Post, *model.AppError) {

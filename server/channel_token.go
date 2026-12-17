@@ -74,18 +74,3 @@ func (p *Plugin) isNotifyBearerValid(r *http.Request) bool {
 	}
 	return isChannelTokenValid(secret, mux.Vars(r)["channelID"], token)
 }
-
-func (p *Plugin) getChannelToken(c *Context, w http.ResponseWriter, r *http.Request) {
-	channelID := mux.Vars(r)["channelID"]
-	if _, appErr := p.API.GetChannelMember(channelID, c.UserID); appErr != nil {
-		writeJSONError(w, http.StatusForbidden, "not_channel_member")
-		return
-	}
-	secret, err := p.pluginSecret()
-	if err != nil {
-		p.API.LogError("Failed to load the plugin secret", "err", err.Error())
-		writeJSONError(w, http.StatusInternalServerError, "secret_unavailable")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"token": channelToken(secret, channelID)})
-}
