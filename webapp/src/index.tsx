@@ -8,6 +8,7 @@ import {createInstance} from '@module-federation/enhanced/runtime'
 import manifest from '@/manifest'
 import {PluginRegistry} from '@/types/mattermost-webapp'
 
+import ConnectMattermostSetting from './components/ConnectMattermostSetting'
 import ErrorPanel from './components/ErrorPanel'
 import PanelTitle from './components/PanelTitle'
 import {getAssetsUrl, getPluginServerRoute} from './selectors'
@@ -18,6 +19,7 @@ export default class Plugin {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/no-empty-function
   public async initialize(registry: PluginRegistry, store: Store<GlobalState, AnyAction>) {
     const pluginServerRoute = getPluginServerRoute(store.getState())
+    registry.registerAdminConsoleCustomSetting('ConnectMattermost', ConnectMattermostSetting, {showTitle: true})
 
     try {
       const mf = createInstance({
