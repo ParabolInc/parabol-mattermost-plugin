@@ -51,6 +51,9 @@ type Plugin struct {
 
 	// router is the HTTP router for handling API requests.
 	router *mux.Router
+
+	pluginSecretLock  sync.Mutex
+	pluginSecretCache []byte
 }
 
 type Context struct {
@@ -121,17 +124,24 @@ func (p *Plugin) fixedPath(handler http.HandlerFunc) http.HandlerFunc {
 
 func (p *Plugin) notify(w http.ResponseWriter, r *http.Request) {
 	config := p.getConfiguration()
-	privKey := []byte(config.ParabolToken)
-	verifier, err := NewVerifier(privKey)
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"error": "Verify config error"}`))
-		return
-	}
-	if err1 := httpsign.VerifyRequest("parabol", *verifier, r); err1 != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"error": "Verification error"}`))
-		return
+	if config.authMode() == authModeOAuth {
+		if !p.isNotifyBearerValid(r) {
+			writeJSONError(w, http.StatusUnauthorized, "Invalid token")
+			return
+		}
+	} else {
+		privKey := []byte(config.ParabolToken)
+		verifier, err := NewVerifier(privKey)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error": "Verify config error"}`))
+			return
+		}
+		if err1 := httpsign.VerifyRequest("parabol", *verifier, r); err1 != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error": "Verification error"}`))
+			return
+		}
 	}
 
 	vars := mux.Vars(r)
@@ -164,6 +174,10 @@ func (p *Plugin) notify(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Plugin) login(c *Context, w http.ResponseWriter, r *http.Request) {
+	if p.getConfiguration().authMode() == authModeOAuth {
+		writeJSONError(w, http.StatusNotFound, "login_unavailable")
+		return
+	}
 	var variables json.RawMessage
 	if err := getJSON(r.Body, &variables); err != nil && err != io.EOF {
 		w.WriteHeader(http.StatusBadRequest)
@@ -223,6 +237,10 @@ func (p *Plugin) login(c *Context, w http.ResponseWriter, r *http.Request) {
 
 func (p *Plugin) graphql(w http.ResponseWriter, r *http.Request) {
 	config := p.getConfiguration()
+	if config.authMode() == authModeOAuth {
+		p.authenticated(p.graphqlOAuth)(w, r)
+		return
+	}
 	url := config.ParabolURL + "/graphql"
 	privKey := []byte(config.ParabolToken)
 
@@ -270,20 +288,60 @@ func (p *Plugin) graphql(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, res.Body)
 }
 
-func (p *Plugin) getConfig(c *Context, w http.ResponseWriter, r *http.Request) {
-	config := p.getConfiguration()
-	body, err := json.Marshal(struct {
-		ParabolURL string `json:"parabolUrl"`
-	}{
-		ParabolURL: config.ParabolURL,
-	})
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"error": "Marshal error"}`))
+func (p *Plugin) graphqlOAuth(c *Context, w http.ResponseWriter, r *http.Request) {
+	defer func() { _ = r.Body.Close() }()
+	accessToken, err := p.accessToken(c.Ctx, c.UserID)
+	if errors.Is(err, errNotConnected) {
+		writeJSONError(w, http.StatusUnauthorized, "not_connected")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(body)
+	if err != nil {
+		p.API.LogError("Failed to get a Parabol access token", "err", err.Error())
+		writeJSONError(w, http.StatusBadGateway, "token_unavailable")
+		return
+	}
+	req, err := http.NewRequestWithContext(c.Ctx, http.MethodPost, p.getConfiguration().ParabolURL+"/graphql", r.Body)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "Request error")
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("x-application-authorization", "Bearer "+accessToken)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, "Request error")
+		return
+	}
+	defer func() { _ = res.Body.Close() }()
+	if contentType := res.Header.Get("Content-Type"); contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	w.WriteHeader(res.StatusCode)
+	_, _ = io.Copy(w, res.Body)
+}
+
+func (p *Plugin) getConfig(c *Context, w http.ResponseWriter, r *http.Request) {
+	config := p.getConfiguration()
+	authMode := config.authMode()
+	connected := false
+	if authMode == authModeOAuth {
+		tokens, err := p.loadUserTokens(c.UserID, config.ParabolURL)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "Token lookup error")
+			return
+		}
+		connected = tokens != nil
+	}
+	writeJSON(w, http.StatusOK, struct {
+		ParabolURL string `json:"parabolUrl"`
+		AuthMode   string `json:"authMode"`
+		Connected  bool   `json:"connected"`
+	}{
+		ParabolURL: config.ParabolURL,
+		AuthMode:   authMode,
+		Connected:  connected,
+	})
 }
 
 /*
@@ -368,6 +426,10 @@ func (p *Plugin) initRouter() *mux.Router {
 	router.HandleFunc("/graphql", p.graphql).Methods("POST")
 	router.HandleFunc("/connect", p.authenticated(p.connect)).Methods("POST")
 	router.HandleFunc("/config", p.authenticated(p.getConfig)).Methods("GET")
+	router.HandleFunc("/oauth/start", p.authenticated(p.oauthOnly(p.startOAuth))).Methods("GET")
+	router.HandleFunc("/oauth/callback", p.authenticated(p.oauthOnly(p.oauthCallback))).Methods("GET")
+	router.HandleFunc("/disconnect", p.authenticated(p.disconnect)).Methods("POST")
+	router.HandleFunc("/channel-token/{channelID}", p.authenticated(p.getChannelToken)).Methods("GET")
 	router.HandleFunc("/components/{file}", p.components).Methods("GET")
 	router.HandleFunc("/parabol/{path...}", p.parabolRedirect).Methods("GET")
 
