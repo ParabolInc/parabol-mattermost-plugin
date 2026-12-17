@@ -20,7 +20,7 @@
     },
     "settings_schema": {
         "header": "",
-        "footer": "",
+        "footer": "To connect without an API token, a Parabol organization admin opens **Parabol URL**/mattermost/connect?server=**Mattermost Site URL** once to link this Mattermost server to their organization. Each Mattermost user then signs in to Parabol from the plugin.",
         "settings": [
             {
                 "key": "ParabolURL",
@@ -34,7 +34,7 @@
                 "key": "ParabolToken",
                 "display_name": "Parabol API Token",
                 "type": "text",
-                "help_text": "The API token for your Parabol instance",
+                "help_text": "The shared secret of a self-hosted Parabol instance. Leave it empty to have each user sign in to Parabol instead.",
                 "placeholder": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
                 "default": null
             }
