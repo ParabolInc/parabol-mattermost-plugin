@@ -27,6 +27,18 @@ type configuration struct {
 	ParabolToken string
 }
 
+const (
+	authModeOAuth        = "oauth"
+	authModeSharedSecret = "sharedSecret"
+)
+
+func (c *configuration) authMode() string {
+	if strings.TrimSpace(c.ParabolToken) != "" {
+		return authModeSharedSecret
+	}
+	return authModeOAuth
+}
+
 // Clone shallow copies the configuration. Your implementation may require a deep copy if
 // your configuration has reference types.
 func (c *configuration) Clone() *configuration {

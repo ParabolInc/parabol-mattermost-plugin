@@ -34,8 +34,15 @@
                 "key": "ParabolToken",
                 "display_name": "Parabol API Token",
                 "type": "text",
-                "help_text": "The API token for your Parabol instance",
+                "help_text": "The shared secret of a self-hosted Parabol instance. Leave it empty to have each user sign in to Parabol instead.",
                 "placeholder": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+                "default": null
+            },
+            {
+                "key": "ConnectMattermost",
+                "display_name": "Parabol Organization",
+                "type": "custom",
+                "help_text": "",
                 "default": null
             }
         ]
